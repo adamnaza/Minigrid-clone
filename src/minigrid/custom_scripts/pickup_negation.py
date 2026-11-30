@@ -87,7 +87,7 @@ class PickupNegation(PickupDist):
         # Evaluation can select a task; ordinary resets still sample training tasks.
         task_id = (options or {}).get("task")
         self._selected_task = self.task_by_id[task_id] if task_id is not None else None
-        if self.scene_setup != "mixed" and self._selected_task is not None and self._selected_task.object_type != "ball":
+        if self.scene_setup in ("two-balls", "three-balls", "five-balls") and self._selected_task is not None and self._selected_task.object_type != "ball":
             raise ValueError("Ball-only scenes require a ball instruction")
         return super().reset(seed=seed, options=options)
 

@@ -8,6 +8,7 @@ import torch
 
 from minigrid.custom_scripts import TRAIN_ENV, DISJUNCTION_ENV
 from minigrid.custom_scripts.pickup_tasks import CONFIG, REWARD_DEFAULTS, SCENE_OBJECT_COUNTS, get_training_tasks
+from minigrid.custom_scripts import disjunction_tasks
 from minigrid.custom_scripts import get_storage_dir
 
 os.environ.setdefault("RL_STORAGE", str(get_storage_dir()))
@@ -87,7 +88,7 @@ parser.add_argument("--later-correct-reward", type=float, default=None,
                     help="Correct-pickup bonus after a wrong pickup; defaults to --correct-reward")
 parser.add_argument("--terminate-on-wrong-pickup", action="store_true",
                     help="End the episode with failure when an incorrect object is picked up")
-parser.add_argument("--scene-setup", choices=(*SCENE_OBJECT_COUNTS, "three-balls"), default=None)
+parser.add_argument("--scene-setup", choices=(*SCENE_OBJECT_COUNTS, *disjunction_tasks.SCENE_SETUPS), default=None)
 for name, default in REWARD_DEFAULTS.items():
     parser.add_argument("--" + name.replace("_", "-"), type=float, default=default)
 parser.add_argument("--checkpoint-frames", type=int, nargs="*", default=[1000000, 2000000, 3000000],
@@ -100,7 +101,7 @@ if __name__ == "__main__":
     expected_env = DISJUNCTION_ENV if disjunction else TRAIN_ENV
     args.env = args.env or expected_env
     args.scene_setup = args.scene_setup or ("three-balls" if disjunction else "mixed")
-    if args.env != expected_env or (args.scene_setup == "three-balls") != disjunction:
+    if args.env != expected_env or (args.scene_setup in disjunction_tasks.SCENE_SETUPS) != disjunction:
         parser.error("Environment and scene setup must match --task-family")
 
     # get reward config from pickup_tasks.py
@@ -110,7 +111,8 @@ if __name__ == "__main__":
     reward_config["terminate_on_wrong_pickup"] = args.terminate_on_wrong_pickup
     reward_config["scene_setup"] = args.scene_setup
     if disjunction:
-        from minigrid.custom_scripts.disjunction_tasks import CONFIG as environment_config, TRAIN_TASKS as training_tasks
+        environment_config = disjunction_tasks.get_config(args.scene_setup)
+        training_tasks = disjunction_tasks.get_training_tasks(args.scene_setup)
     else:
         training_tasks = get_training_tasks(args.scene_setup)
         environment_config = {**CONFIG, "scene_setup": args.scene_setup,

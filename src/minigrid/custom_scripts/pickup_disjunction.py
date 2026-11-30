@@ -1,23 +1,25 @@
-"""Three-ball tasks sharing the negation environment's rewards and pickup verifier."""
+"""Disjunction scenes sharing the negation environment's rewards and verifier."""
 
 from .disjunction_tasks import (
-    CONDITIONS, HELD_OUT_PAIRS, POSITIVE_TASKS, TASK_BY_ID, TRAIN_OR_TASKS, TRAIN_TASKS,
+    CONDITIONS, HELD_OUT_PAIRS, ALL_TASK_BY_ID, SCENE_SETUPS, get_training_tasks,
 )
-from .pickup_tasks import COLORS
+from .pickup_tasks import COLORS, TYPES
 from .pickup_negation import PickupNegation, TaskDesc, TaskPickupInstr
 
 
 class PickupDisjunction(PickupNegation):
     task_family = "disjunction"
-    task_by_id = TASK_BY_ID
+    task_by_id = ALL_TASK_BY_ID
 
     def __init__(self, scene_setup="three-balls", **kwargs):
-        if scene_setup != "three-balls":
-            raise ValueError("Disjunction uses scene_setup='three-balls'")
+        if scene_setup not in SCENE_SETUPS:
+            raise ValueError(f"Disjunction scene setup must be one of {SCENE_SETUPS}")
         super().__init__(**kwargs)
         self.scene_setup = scene_setup
-        self.object_count = 3
-        self.training_tasks = TRAIN_TASKS
+        self.object_count = 5 if scene_setup == "five-objects" else 3
+        self.training_tasks = get_training_tasks(scene_setup)
+        self.positive_tasks = tuple(t for t in self.training_tasks if t.kind == "positive")
+        self.or_tasks = tuple(t for t in self.training_tasks if t.kind == "disjunction")
 
     def reset(self, *, seed=None, options=None):
         options = options or {}
@@ -35,7 +37,7 @@ class PickupDisjunction(PickupNegation):
 
     def _sample_task(self):
         # Sample categories explicitly: 50% positive, 50% disjunction.
-        return self._rand_elem(POSITIVE_TASKS if self._rand_int(0, 2) == 0 else TRAIN_OR_TASKS)
+        return self._rand_elem(self.positive_tasks if self._rand_int(0, 2) == 0 else self.or_tasks)
 
     def _gen_grid(self, width, height):
         # Keep the condition fixed through the parent's scene-rejection loop.
@@ -58,13 +60,33 @@ class PickupDisjunction(PickupNegation):
                 colors = [task.colors[1]]
             else:
                 colors = list(task.colors)
-            while len(colors) < 3:
+            # In mixed scenes use a randomized 2/2/1 type distribution. The
+            # requested type is not always the most numerous type.
+            target_count = 3
+            if self.scene_setup == "five-objects":
+                singleton = self._rand_elem([t for t in TYPES
+                                            if len(colors) == 1 or t != task.object_type])
+                target_count = 1 if singleton == task.object_type else 2
+            while len(colors) < target_count:
                 colors.append(self._rand_elem([c for c in COLORS
                                                if c not in task.colors and c not in colors]))
             # Placement order must not identify targets or the wording order.
             colors = self._rand_subset(colors, len(colors))
-        for color in colors:
-            self.add_object(0, 0, "ball", color)
+        objects = [(task.object_type, color) for color in colors]
+        if self.scene_setup == "five-objects":
+            for kind in TYPES:
+                if kind == task.object_type:
+                    continue
+                # Paired diagnostics retain three target-type candidates and
+                # one of each other type; their colors cannot depend on the task.
+                count = 1 if self._paired or kind == singleton else 2
+                distractor_colors = [self._rand_elem(colors if self._paired else task.colors)]
+                if count == 2:
+                    distractor_colors.append(self._rand_elem([c for c in COLORS if c not in distractor_colors]))
+                objects.extend((kind, c) for c in distractor_colors)
+            objects = self._rand_subset(objects, len(objects))
+        for kind, color in objects:
+            self.add_object(0, 0, kind, color)
         self.place_agent(0, 0)
         self.check_objs_reachable()
         self.instrs = TaskPickupInstr(TaskDesc(task), strict=False)

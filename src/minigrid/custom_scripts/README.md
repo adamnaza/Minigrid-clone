@@ -664,6 +664,85 @@ the correct ball. Each color is present in ten of the twenty scenes. This adds
 120 episodes per model (20 scenes × 3 pairs × 2 word orders). It is a separate
 diagnostic, not a replacement for the standard seen/unseen evaluation.
 
+## Disjunction study: five objects and three types
+
+Use `--scene-setup five-objects` with `--reward-mode disjunction-study` to test
+the more complex scene. Both alternatives share a type, for example
+`pick up a red key or a blue key`. Tasks target balls, keys, and boxes equally.
+Every normal scene contains all three types in a randomized **2/2/1** distribution,
+with five unique type/color combinations. The singleton type is sampled among all
+types for positive and single-alternative scenes; in `both` scenes the requested
+type must have two objects, so the singleton is one of the other types.
+Wrong-type distractors include instruction colors. Object placement is shuffled
+and every object is reachable without first moving another object.
+
+There is exactly one valid target for positive, `first-only`, and `second-only`
+scenes, and exactly two for `both`. The uniform-object-choice references are
+therefore **20% and 40%**, respectively (not random-action policy success rates).
+
+The existing color-pair split applies separately to every type: red/green,
+blue/purple, and yellow/grey are held out for balls, keys, and boxes, in both
+word orders. Training remains 50% positive and 50% OR, with equal sampling within
+each category, and equal probabilities for the three OR conditions. There are
+18 positive training instructions and 36 seen unordered OR pairs (72 word orders).
+The test set contains nine held-out unordered pair/type combinations.
+
+Keep the same six reward configurations, agents, no-memory setting, and three-million
+step budget as the three-ball study: **12 runs per seed, 36 for seeds 0/1/2**.
+This controls total training steps; the larger task vocabulary means fewer
+episodes per instruction, so the comparison changes both scene complexity and
+task diversity.
+
+From the repository root, use a different seed/session on each computer:
+
+```bash
+tmux new-session -d -s babyai-disjunction-five-seed0 'uv run python -m minigrid.custom_scripts.run_reward_sweep --reward-mode disjunction-study --scene-setup five-objects --seed 0 --device cuda'
+```
+
+Replace both `seed0` and `--seed 0` for seeds 1 and 2. Add `--dry-run` to inspect
+commands without training. Rerunning resumes saved checkpoints. Checkpoints and
+logs are stored under `runs/disjunction_study_five_objects/` (or the corresponding
+`$RL_STORAGE` directory), for example:
+
+```text
+runs/disjunction_study_five_objects/
+  gru_wrong2_cost0p1_seed0_stop_on_wrong_five_objects_disjunction/
+    status.pt
+    log.csv
+    ...
+  frozen-flan_wrong2_cost1_seed0_first_pickup_five_objects_disjunction/
+    ...
+```
+
+Evaluate all completed runs with:
+
+```bash
+uv run python -m minigrid.custom_scripts.evaluate --runs-dir runs/disjunction_study_five_objects --instruction-set seen --device cuda
+uv run python -m minigrid.custom_scripts.evaluate --runs-dir runs/disjunction_study_five_objects --instruction-set unseen --device cuda
+```
+
+The checkpoint selects the scene setup automatically. Results are stored in
+`results/evaluation_disjunction_five_objects_seen/<run>/` and
+`results/evaluation_disjunction_five_objects_unseen/<run>/`. With the default
+20 scene seeds there are **2,520 seen episodes** (2,160 OR + 360 positive) and
+**540 unseen episodes** per model. CSVs also record `object_type` and
+`first_picked_type`, and summaries include results grouped by target type.
+
+The optional paired diagnostic is available with:
+
+```bash
+uv run python -m minigrid.custom_scripts.evaluate --runs-dir runs/disjunction_study_five_objects --instruction-set unseen --paired-scenes --device cuda
+```
+
+This adds 360 episodes per model under
+`results/evaluation_disjunction_five_objects_paired/<run>/`. For each target type
+and seed, all three held-out pairs and both word orders share a grid and agent
+pose. These diagnostic scenes contain **three objects of the requested type**
+(one from each held-out color pair) plus one of each other type. This 3/1/1 layout
+is intentionally separate from the normal 2/2/1 evaluations; scenes are matched
+within a target type, not across different target types. Report it separately.
+The original three-ball commands, run names, and seeded scenes remain supported.
+
 ## Earlier broader ball-only scene comparison (deferred)
 
 Select `--scene-setup two-balls` or `--scene-setup five-balls` in the trainer or

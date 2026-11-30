@@ -65,9 +65,9 @@ def run_episode(env, model, preprocess, task, scene_seed, device,
     options = {"task": task.id}
     extra = {}
     if is_disjunction:
-        index = disjunction.EVALUATION_TASKS.index(task)
+        index = disjunction.ALL_EVALUATION_TASKS.index(task)
         reverse = task.kind != "positive" and (bool(scene_seed % 2) if reverse_order is None else reverse_order)
-        actual_task = disjunction.DisjunctionTask(task.colors[::-1]) if reverse else task
+        actual_task = disjunction.DisjunctionTask(task.colors[::-1], task.object_type) if reverse else task
         options = {"task": actual_task.id, "condition": condition, "paired": paired}
         condition_index = disjunction.CONDITIONS.index(condition) if condition else 0
         action_seed = index * 120 + condition_index * 40 + int(reverse) * 20 + scene_seed
@@ -78,7 +78,8 @@ def run_episode(env, model, preprocess, task, scene_seed, device,
         action_seed = EVALUATION_TASKS.index(task) * 20 + scene_seed
     obs, _ = env.reset(seed=scene_seed, options=options)
     if is_disjunction:
-        extra.update(scene_condition=env.scene_condition, first_picked_color="")
+        extra.update(scene_condition=env.scene_condition, first_picked_color="",
+                     object_type=task.object_type, first_picked_type="")
     torch.manual_seed(action_seed)
     memory = torch.zeros(1, model.memory_size, device=device)
     total, wrong_pickups, length = 0.0, 0, 0
@@ -88,6 +89,7 @@ def run_episode(env, model, preprocess, task, scene_seed, device,
         obs, reward, terminated, truncated, info = env.step(dist.sample().item())
         if is_disjunction and not extra["first_picked_color"] and (info["success"] or info["wrong_pickup"]):
             extra["first_picked_color"] = env.carrying.color
+            extra["first_picked_type"] = env.carrying.type
         total += reward
         wrong_pickups += int(info["wrong_pickup"])
         length += 1
@@ -108,6 +110,9 @@ def summarize(rows):
             groups["condition:" + condition] = [r for r in rows if r["scene_condition"] == condition]
         for category in dict.fromkeys(r["instruction_category"] for r in rows):
             groups["category:" + category] = [r for r in rows if r["instruction_category"] == category]
+        if "object_type" in rows[0]:
+            for kind in dict.fromkeys(r["object_type"] for r in rows):
+                groups["object_type:" + kind] = [r for r in rows if r["object_type"] == kind]
     groups["overall"] = rows
     summaries = []
     for instruction, episodes in groups.items():
@@ -130,7 +135,7 @@ def evaluate(checkpoint, output_dir, tasks, seeds, device, *, task_ids=None, pai
         family = metadata["task_family"]
         instruction_set = tasks if isinstance(tasks, str) else None
         if instruction_set is not None:
-            sets = disjunction.INSTRUCTION_SETS if family == "disjunction" else INSTRUCTION_SETS
+            sets = disjunction.get_instruction_sets(env.scene_setup) if family == "disjunction" else INSTRUCTION_SETS
             if instruction_set not in sets:
                 raise ValueError(f"{instruction_set} is not an instruction set for {family}")
             tasks = sets[instruction_set]
@@ -140,14 +145,17 @@ def evaluate(checkpoint, output_dir, tasks, seeds, device, *, task_ids=None, pai
             tasks = [t for t in tasks if t.id in task_ids]
         if paired and (family != "disjunction" or any(t.category != "held_out_disjunction" for t in tasks)):
             raise ValueError("--paired-scenes requires held-out disjunction tasks")
-        if env.scene_setup != "mixed":
+        if env.scene_setup in ("two-balls", "three-balls", "five-balls"):
             tasks = [t for t in tasks if t.object_type == "ball"]
             if not tasks:
                 raise ValueError("No ball instructions selected for this ball-only checkpoint")
         if output_dir is None:
             if family == "disjunction":
                 label = "paired" if paired else instruction_set or "unseen"
-                root = RESULTS_DIR_DEFAULT.with_name("evaluation_disjunction_" + label.replace("-", "_"))
+                prefix = "evaluation_disjunction_"
+                if env.scene_setup == "five-objects":
+                    prefix += "five_objects_"
+                root = RESULTS_DIR_DEFAULT.with_name(prefix + label.replace("-", "_"))
             else:
                 root = (RESULTS_DIR_DEFAULT if instruction_set in (None, "unseen") else
                         RESULTS_DIR_DEFAULT.with_name("evaluation_" + instruction_set.replace("-", "_")))
@@ -190,7 +198,7 @@ def main(argv=None):
     parser.add_argument("--checkpoint", type=Path, help="Evaluate one checkpoint instead of the sweep")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--instruction-set", choices=tuple(dict.fromkeys((*INSTRUCTION_SETS, *disjunction.INSTRUCTION_SETS))), default="unseen")
-    parser.add_argument("--tasks", nargs="+", choices=sorted({t.id for t in (*EVALUATION_TASKS, *disjunction.EVALUATION_TASKS)}),
+    parser.add_argument("--tasks", nargs="+", choices=sorted({t.id for t in (*EVALUATION_TASKS, *disjunction.ALL_EVALUATION_TASKS)}),
                         help="Optional subset of the selected instruction set")
     parser.add_argument("--paired-scenes", action="store_true",
                         help="Disjunction diagnostic: identical scenes across held-out pairs and both word orders")

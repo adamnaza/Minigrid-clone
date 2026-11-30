@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import Path
 from minigrid.custom_scripts import get_storage_dir
 from minigrid.custom_scripts.pickup_tasks import SCENE_OBJECT_COUNTS
+from minigrid.custom_scripts.disjunction_tasks import SCENE_SETUPS
 
 
 def main(argv=None):
@@ -17,7 +18,7 @@ def main(argv=None):
     parser.add_argument("--reward-mode", choices=("original", "first-pickup", "large-correct", "stop-on-wrong", "negation-study", "disjunction-study"), default="original",
                         help="Select reward behavior and default sweep configurations")
     parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--scene-setup", choices=(*SCENE_OBJECT_COUNTS, "three-balls"), default=None,
+    parser.add_argument("--scene-setup", choices=(*SCENE_OBJECT_COUNTS, *SCENE_SETUPS), default=None,
                         help="Defaults to mixed; study presets select two-balls (negation) or three-balls (disjunction)")
     parser.add_argument("--correct-reward", type=float, default=None,
                         help="Correct bonus for original, first-pickup, or stop-on-wrong modes (default: 10)")
@@ -45,12 +46,12 @@ def main(argv=None):
     study = args.reward_mode == "negation-study"
     disjunction = args.reward_mode == "disjunction-study"
     args.scene_setup = args.scene_setup or ("three-balls" if disjunction else "two-balls" if study else "mixed")
-    if args.scene_setup == "three-balls" and not disjunction:
-        parser.error("three-balls requires --reward-mode disjunction-study")
+    if args.scene_setup in SCENE_SETUPS and not disjunction:
+        parser.error(f"{args.scene_setup} requires --reward-mode disjunction-study")
     if study or disjunction:
-        expected_scene = "three-balls" if disjunction else "two-balls"
-        if args.scene_setup != expected_scene or args.recurrence != 1:
-            parser.error(f"{args.reward_mode} uses {expected_scene} and no memory (--recurrence 1)")
+        expected_scenes = SCENE_SETUPS if disjunction else ("two-balls",)
+        if args.scene_setup not in expected_scenes or args.recurrence != 1:
+            parser.error(f"{args.reward_mode} uses {expected_scenes} and no memory (--recurrence 1)")
         if any(v is not None for v in (args.correct_reward, args.later_correct_reward,
                                        args.wrong_rewards, args.step_penalties)):
             parser.error(f"{args.reward_mode} has a fixed reward matrix; omit reward overrides")
@@ -100,6 +101,8 @@ def main(argv=None):
         ]
     elif disjunction:
         sweep_name = "disjunction_study"
+        if args.scene_setup == "five-objects":
+            sweep_name += "_five_objects"
         configurations = [(-2.0, step, 10.0, None, first_only, stop)
                           for first_only, stop in ((False, True), (True, False), (False, False))
                           for step in (-0.1, -1.0)]

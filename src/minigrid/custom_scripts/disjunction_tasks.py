@@ -1,9 +1,11 @@
-"""Color-pair split and instructions for the three-ball disjunction study."""
+"""Shared-type disjunctions with the same held-out color pairs for every type."""
 
 from dataclasses import dataclass
 from itertools import combinations
 
-from .pickup_tasks import COLORS, CONFIG as BASE_CONFIG
+from .pickup_tasks import COLORS, TYPES, CONFIG as BASE_CONFIG
+
+SCENE_SETUPS = ("three-balls", "five-objects")
 
 HELD_OUT_PAIRS = (("red", "green"), ("blue", "purple"), ("yellow", "grey"))
 PAIRS = tuple(combinations(COLORS, 2))
@@ -29,11 +31,11 @@ class DisjunctionTask:
 
     @property
     def id(self):
-        return f"{self.kind}:{':'.join(self.colors)}:ball"
+        return f"{self.kind}:{':'.join(self.colors)}:{self.object_type}"
 
     @property
     def mission(self):
-        return "pick up " + " or ".join(f"a {c} ball" for c in self.colors)
+        return "pick up " + " or ".join(f"a {c} {self.object_type}" for c in self.colors)
 
     @property
     def pair(self):
@@ -46,7 +48,7 @@ class DisjunctionTask:
         return "held_out_disjunction" if self.pair in HELD_OUT_PAIRS else "familiar_disjunction"
 
     def matches(self, obj):
-        return obj is not None and obj.type == "ball" and obj.color in self.colors
+        return obj is not None and obj.type == self.object_type and obj.color in self.colors
 
 
 POSITIVE_TASKS = tuple(DisjunctionTask((c,)) for c in COLORS)
@@ -62,3 +64,26 @@ SEEN_OR_TASKS = tuple(t for t in PAIR_TASKS if t.category == "familiar_disjuncti
 EVALUATION_TASKS = TEST_TASKS + SEEN_OR_TASKS + POSITIVE_TASKS
 INSTRUCTION_SETS = {"unseen": TEST_TASKS, "seen-disjunction": SEEN_OR_TASKS,
                     "seen-positive": POSITIVE_TASKS, "seen": SEEN_OR_TASKS + POSITIVE_TASKS}
+
+
+def expand_types(tasks):
+    # Ball tasks stay first, preserving existing evaluation action seeds.
+    return tuple(DisjunctionTask(t.colors, kind) for kind in TYPES for t in tasks)
+
+
+ALL_TASK_BY_ID = {t.id: t for t in expand_types(TASKS)}
+ALL_EVALUATION_TASKS = expand_types(EVALUATION_TASKS)
+
+
+def get_training_tasks(scene_setup):
+    return expand_types(TRAIN_TASKS) if scene_setup == "five-objects" else TRAIN_TASKS
+
+
+def get_instruction_sets(scene_setup):
+    return ({name: expand_types(tasks) for name, tasks in INSTRUCTION_SETS.items()}
+            if scene_setup == "five-objects" else INSTRUCTION_SETS)
+
+
+def get_config(scene_setup):
+    return {**CONFIG, "scene_setup": scene_setup,
+            "objects": 5 if scene_setup == "five-objects" else 3}
