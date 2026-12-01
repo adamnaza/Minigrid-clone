@@ -45,7 +45,8 @@ def load_agent(checkpoint, device):
 
         name, revision = config["llm_model"], config.get("llm_revision", "main")
         obs_space, preprocess = get_obss_preprocessor(env.observation_space, name, revision)
-        model = FrozenLLMACModel(obs_space, env.action_space, memory, name, revision)
+        model = FrozenLLMACModel(obs_space, env.action_space, memory, name, revision,
+                                 use_projection=not config.get("no_text_projection", False))
     else:
         obs_space, preprocess = utils.get_obss_preprocessor(env.observation_space)
         preprocess.vocab.load_vocab(status["vocab"])
@@ -53,7 +54,8 @@ def load_agent(checkpoint, device):
     model.load_state_dict(status["model_state"])
     model.to(device).eval()
     metadata = {"checkpoint": str(checkpoint.resolve()), "training_steps": status["num_frames"],
-                "agent": agent, "device": str(device), "task_family": task_family, **rewards}
+                "agent": agent, "device": str(device), "task_family": task_family,
+                "no_text_projection": config.get("no_text_projection", False), **rewards}
     return env, model, preprocess, metadata
 
 

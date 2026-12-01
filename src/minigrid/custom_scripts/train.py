@@ -77,6 +77,8 @@ parser.add_argument("--text", action="store_true", default=True,
                     help="add a GRU to the model to handle text input")
 parser.add_argument("--agent", choices=("gru", "frozen-flan"), default="gru")
 parser.add_argument("--llm-model", default="google/flan-t5-base")
+parser.add_argument("--no-text-projection", action="store_true",
+                    help="Frozen FLAN: pass all mean-pooled encoder features to the actor and critic")
 parser.add_argument("--llm-revision", default="main",
                     help="Hugging Face revision shared by the encoder and tokenizer")
 
@@ -96,6 +98,9 @@ parser.add_argument("--checkpoint-frames", type=int, nargs="*", default=[1000000
 
 if __name__ == "__main__":
     args = parser.parse_args()
+
+    if args.no_text_projection and args.agent != "frozen-flan":
+        parser.error("--no-text-projection requires --agent frozen-flan")
 
     disjunction = args.task_family == "disjunction"
     expected_env = DISJUNCTION_ENV if disjunction else TRAIN_ENV
@@ -128,6 +133,8 @@ if __name__ == "__main__":
 
     date = datetime.datetime.now().strftime("%y-%m-%d-%H-%M-%S")
     default_model_name = f"{args.env}_{args.agent}_{args.algo}_seed{args.seed}_{date}"
+    if args.no_text_projection:
+        default_model_name += "_no_projection"
 
     model_name = args.model or default_model_name
     model_dir = utils.get_model_dir(model_name)
@@ -148,6 +155,8 @@ if __name__ == "__main__":
         parser.error("Checkpoint reward mode differs; use a new --model name or match --first-pickup-reward-only")
     if "model_state" in status:
         saved = status.get("training_config", {})
+        if saved.get("no_text_projection", False) != args.no_text_projection:
+            parser.error("Checkpoint text projection differs; use a new --model name")
         if saved.get("task_family", "negation") != args.task_family:
             parser.error("Checkpoint task_family differs; use a new --model name")
         for name, default in {**REWARD_DEFAULTS, "later_correct_reward": None,
@@ -210,7 +219,8 @@ if __name__ == "__main__":
     # load frozen llm or gru model
     if args.agent == "frozen-flan":
         acmodel = FrozenLLMACModel(obs_space, envs[0].action_space, args.mem,
-                                  args.llm_model, args.llm_revision)
+                                  args.llm_model, args.llm_revision,
+                                  use_projection=not args.no_text_projection)
     else:
         acmodel = ACModel(obs_space, envs[0].action_space, args.mem, args.text)
     if "model_state" in status:

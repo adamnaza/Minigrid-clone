@@ -15,8 +15,12 @@ from minigrid.custom_scripts.disjunction_tasks import SCENE_SETUPS
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     storage = get_storage_dir()
-    parser.add_argument("--reward-mode", choices=("original", "first-pickup", "large-correct", "stop-on-wrong", "negation-study", "disjunction-study"), default="original",
+    parser.add_argument("--reward-mode", choices=("original", "first-pickup", "large-correct", "stop-on-wrong", "negation-study", "disjunction-study", "projection-study"), default="original",
                         help="Select reward behavior and default sweep configurations")
+    parser.add_argument("--task-family", choices=("negation", "disjunction"), default="negation",
+                        help="Task family for projection-study (other presets determine their own family)")
+    parser.add_argument("--no-text-projection", action="store_true",
+                        help="Frozen FLAN: use pooled encoder features directly; defaults to frozen-flan only")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--scene-setup", choices=(*SCENE_OBJECT_COUNTS, *SCENE_SETUPS), default=None,
                         help="Defaults to mixed; study presets select two-balls (negation) or three-balls (disjunction)")
@@ -25,7 +29,7 @@ def main(argv=None):
     parser.add_argument("--later-correct-reward", type=float, default=None,
                         help="Override the correct bonus after a mistake in original mode")
     parser.add_argument("--agents", nargs="+", choices=("gru", "frozen-flan"),
-                        default=["gru", "frozen-flan"])
+                        default=None)
     parser.add_argument("--wrong-rewards", nargs="+", type=float, choices=(-2.0, -5.0, -6.0, -10.0, -14.0))
     parser.add_argument("--step-penalties", nargs="+", type=float,
                         choices=(0.0, -1.0, -0.1, -0.01),
@@ -43,13 +47,17 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="Print commands without starting training or creating output files")
     args = parser.parse_args(argv)
+    projection_study = args.reward_mode == "projection-study"
+    args.agents = args.agents or (["frozen-flan"] if projection_study or args.no_text_projection else ["gru", "frozen-flan"])
+    if args.no_text_projection and any(a != "frozen-flan" for a in args.agents):
+        parser.error("--no-text-projection requires frozen-flan agents")
     study = args.reward_mode == "negation-study"
-    disjunction = args.reward_mode == "disjunction-study"
-    args.scene_setup = args.scene_setup or ("three-balls" if disjunction else "two-balls" if study else "mixed")
+    disjunction = args.reward_mode == "disjunction-study" or (projection_study and args.task_family == "disjunction")
+    args.scene_setup = args.scene_setup or ("three-balls" if disjunction else "two-balls" if study or projection_study else "mixed")
     if args.scene_setup in SCENE_SETUPS and not disjunction:
-        parser.error(f"{args.scene_setup} requires --reward-mode disjunction-study")
-    if study or disjunction:
-        expected_scenes = SCENE_SETUPS if disjunction else ("two-balls",)
+        parser.error(f"{args.scene_setup} requires a disjunction sweep")
+    if study or disjunction or projection_study:
+        expected_scenes = SCENE_SETUPS if disjunction else ("two-balls", "mixed") if projection_study else ("two-balls",)
         if args.scene_setup not in expected_scenes or args.recurrence != 1:
             parser.error(f"{args.reward_mode} uses {expected_scenes} and no memory (--recurrence 1)")
         if any(v is not None for v in (args.correct_reward, args.later_correct_reward,
@@ -87,7 +95,16 @@ def main(argv=None):
     # later bonus, first-pickup-only flag, and terminate-on-wrong flag.
     configurations = [(wrong, step, *variant, terminate_on_wrong_pickup)
                       for wrong, step, variant in product(args.wrong_rewards, args.step_penalties, reward_variants)]
-    if study:
+    if projection_study:
+        sweep_name = f"projection_study_{args.task_family}_{args.scene_setup.replace('-', '_')}"
+        configurations = [(-2.0, step, correct, later, first_only, stop)
+                          for correct, later, first_only, stop in (
+                              (10.0, None, False, False),
+                              (10.0, None, True, False),
+                              (30.0, 10.0, False, False),
+                              (10.0, None, False, True))
+                          for step in (-0.1, -1.0)]
+    elif study:
         sweep_name = "negation_study"
         configurations = [
             (-2.0, -1.0, 10.0, None, False, False),
@@ -108,6 +125,8 @@ def main(argv=None):
                           for step in (-0.1, -1.0)]
     elif args.scene_setup != "mixed":
         sweep_name += "_" + args.scene_setup.replace("-", "_")
+    if args.no_text_projection:
+        sweep_name += "_no_projection"
     output_dir = (args.output_dir or storage / sweep_name).resolve()
     env = dict(os.environ, RL_STORAGE=str(output_dir))
     total = len(args.agents) * len(configurations)
@@ -135,12 +154,16 @@ def main(argv=None):
             model_name += "_" + args.scene_setup.replace("-", "_")
         if disjunction:
             model_name += "_disjunction"
+        if args.no_text_projection:
+            model_name += "_no_projection"
         command = [sys.executable, "-m", "minigrid.custom_scripts.train",
                    "--agent", agent, "--model", model_name,
                    "--correct-reward", str(correct_reward), "--wrong-reward", str(wrong_reward),
                    "--step-cost", str(step_cost)]
         if disjunction:
             command.extend(["--task-family", "disjunction"])
+        if args.no_text_projection:
+            command.append("--no-text-projection")
         if first_only:
             command.append("--first-pickup-reward-only")
         if terminate_on_wrong_pickup:

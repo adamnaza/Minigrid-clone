@@ -8,11 +8,11 @@ from rl_starter_files.model import ACModel, init_params
 class FrozenLLMACModel(ACModel):
     # initialize default flan-t5-base LLM
     def __init__(self, obs_space, action_space, use_memory=False,
-                 model_name="google/flan-t5-base", revision="main"):
+                 model_name="google/flan-t5-base", revision="main", use_projection=True):
 
         # initialize original rl-starter-file learning agent
-        # Reuse the CNN, actor, critic, and forward method unchanged. Initialize
-        # these before attaching FLAN so init_params cannot overwrite its weights.
+        # Initialize the policy before attaching FLAN so init_params cannot
+        # overwrite its weights. Without projection, only the head inputs widen.
         super().__init__(obs_space, action_space, use_memory, use_text=True)
         
         # remove original agent's text encoder
@@ -25,9 +25,16 @@ class FrozenLLMACModel(ACModel):
         self.encoder.float().requires_grad_(False)
         self.encoder.eval()
 
-        # projection head layer to map 768 dimension vector from flan encoder to 128 for baby ai learning agent
-        self.projection = nn.Linear(self.encoder.config.d_model, self.text_embedding_size)
-        self.projection.apply(init_params)
+        if use_projection:
+            self.projection = nn.Linear(self.encoder.config.d_model, self.text_embedding_size)
+            self.projection.apply(init_params)
+        else:
+            self.text_embedding_size = self.encoder.config.d_model
+            self.embedding_size = self.semi_memory_size + self.text_embedding_size
+            self.projection = nn.Identity()
+            for head in (self.actor, self.critic):
+                head[0] = nn.Linear(self.embedding_size, head[0].out_features)
+                head[0].apply(init_params)
 
     def train(self, mode=True):
         # train agent with frozen llm weights
@@ -50,6 +57,6 @@ class FrozenLLMACModel(ACModel):
             ).last_hidden_state
             mask = text.attention_mask.unsqueeze(-1).to(hidden.dtype)
             pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp_min(1)
-        # This layer learns through PPO, so it stays outside no_grad().
-        # send 768 dimension vector to project head to transform to expected 128 dimension vector
+        # The optional projection learns through PPO, outside no_grad(). Identity
+        # instead passes all pooled features directly to the actor and critic.
         return self.projection(pooled)

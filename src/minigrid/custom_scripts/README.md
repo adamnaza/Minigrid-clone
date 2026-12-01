@@ -2,7 +2,8 @@
 
 This folder trains **GRU/CNN and frozen FLAN-T5/CNN agents** on positive and
 color-negation or disjunction pickup instructions, using `BabyAI-PickupDist-v0` as the base.
-Both agents share the environment, rewards, PPO loop, and downstream architecture.
+Both agents share the environment, rewards, and PPO loop. By default their downstream
+architecture matches; the optional no-projection FLAN variant widens its head inputs.
 Held-out evaluation is available for both agents; the full-LLM agent remains deferred.
 
 ## Files and responsibilities
@@ -14,7 +15,7 @@ Held-out evaluation is available for both agents; the full-LLM agent remains def
 | [disjunction_tasks.py](disjunction_tasks.py) | Defines positive/OR instructions, the held-out color pairs, and the three scene conditions. |
 | [pickup_disjunction.py](pickup_disjunction.py) | Generates three-ball scenes; reuses the pickup verifier and reward implementation from the negation environment. |
 | [__init__.py](__init__.py) | Registers `BabyAI-PickupNegation-v0` and `BabyAI-PickupDisjunction-v0`. |
-| [frozen_llm_model.py](frozen_llm_model.py) | Reuses the starter actor-critic, replacing GRU text processing with frozen FLAN, masked mean pooling, and a learned linear projection. |
+| [frozen_llm_model.py](frozen_llm_model.py) | Reuses the starter actor-critic, replacing GRU text processing with frozen FLAN, masked mean pooling, and an optional learned linear projection. |
 | [frozen_llm_preprocessor.py](frozen_llm_preprocessor.py) | Tokenizes missions with FLAN’s tokenizer, supplies attention masks, and reuses image preprocessing. |
 | [train.py](train.py) | Selects the agent and adapts the starter training script to create our environments, run PPO, log statistics, and save/resume checkpoints. |
 | [evaluate.py](evaluate.py) | Evaluates final checkpoints on shared held-out instructions/scenes and writes episode and summary CSVs with original and common returns. |
@@ -143,6 +144,7 @@ the GRU). Resume with the same agent and model/tokenizer settings.
 | `--agent` | `gru` | Choose `gru` or `frozen-flan` |
 | `--llm-model` | `google/flan-t5-base` | Pretrained encoder/tokenizer for the frozen agent |
 | `--llm-revision` | `main` | Shared Hugging Face revision; use a commit ID to pin an experiment |
+| `--no-text-projection` | Off | Frozen FLAN: use all pooled encoder features rather than projecting to 128 |
 | `--algo` | `ppo` | Learning algorithm |
 | `--frames` | 3,000,000 | Total environment steps, including resumed steps |
 | `--procs` | 16 | Environments collecting experience for one shared model |
@@ -241,11 +243,18 @@ runs reuse downloaded files; **instruction embeddings are not cached**. CPU work
 without CUDA. Use `--device cuda` only with a compatible PyTorch build and driver.
 A small smoke run verifies execution, not learning quality or the full-run budget.
 
-The model uses FLAN-T5-base's **encoder only**, in float32. It averages final token
+By default the model uses FLAN-T5-base's **encoder only**, in float32. It averages final token
 vectors over non-padding positions, then applies one trainable `Linear(768, 128)`
 without extra layers or activations. Concatenating with the 64 CNN features keeps
 the actor/critic input at 192 features. The CNN, actor, critic, and forward method
 are inherited from the starter `ACModel`; only text encoding is replaced.
+
+With `--no-text-projection`, mean pooling remains, but the projection becomes an
+identity operation with no parameters. All **768 pooled features** are concatenated
+with the 64 CNN features, giving **832 inputs** to each head. Only the first actor
+and critic layers change width; their 64-unit hidden layers and `Tanh` activations
+remain unchanged. The encoder is still frozen. This tests the text interface and
+its parameterization, not removal of mean pooling or fine-tuning FLAN.
 
 The encoder has gradients disabled and remains in evaluation mode even when PPO
 calls `train()`. Its output is computed under `no_grad()`, but the projection is
@@ -259,14 +268,93 @@ IDs and attention masks. PPO can slice these together into minibatches. FLAN use
 its pretrained tokenizer, not the GRU's learned word-ID vocabulary.
 
 Use the same `--agent`, `--llm-model`, and `--llm-revision` when resuming a FLAN run.
+Keep `--no-text-projection` consistent as well. Changing that flag requires a fresh
+model directory; projected checkpoints cannot be resumed as unprojected models.
+The evaluator restores the option from the checkpoint automatically. Older
+checkpoints without the field use the original 128-dimensional projection.
 Use a distinct model directory for each agent. The starter evaluator/visualizer
 constructs the GRU architecture and **cannot load FLAN checkpoints**; evaluation for both agents is provided by `minigrid.custom_scripts.evaluate`.
 
 Offline model tests use a tiny local T5 and require no model download:
 
 ```bash
-uv run --extra llm --extra testing pytest tests/test_frozen_llm.py -q
+uv run --extra testing pytest tests/test_frozen_llm.py tests/test_projection_study.py -q
 ```
+
+## Projection comparison: negation and disjunction
+
+The `projection-study` preset tests four pickup behaviors at **both 0.1 and 1
+step cost**. Every wrong pickup gives −2; every correct pickup ends the episode.
+
+| Behavior | First correct pickup | Correct after a mistake | Wrong pickup |
+|---|---:|---:|---|
+| Continue; reward any correct pickup | +10 | +10 | −2, continue |
+| Continue; first-pickup-only bonus | +10 | 0 | −2, continue |
+| Continue; smaller recovery bonus | +30 | +10 | −2, continue |
+| End on any actual pickup | +10 | — | −2, end |
+
+The cost is subtracted on every action, including correct/incorrect pickups.
+First-pickup eligibility depends on actual acquired objects, not empty pickup
+attempts. This preserves the existing reward implementation.
+
+Use **frozen FLAN without projection**, no memory, 3M steps per run, with:
+
+| Task family | Scene setup | Runs per seed |
+|---|---|---:|
+| Negation | `two-balls` | 8 |
+| Negation | `mixed` (five objects, three types) | 8 |
+| Disjunction | `three-balls` | 8 |
+| Disjunction | `five-objects` | 8 |
+
+There are **32 runs per seed, 96 for seeds 0/1/2**. GRU runs are not repeated by
+default. For one setup:
+
+```bash
+uv run python -m minigrid.custom_scripts.run_reward_sweep --reward-mode projection-study --task-family negation --scene-setup two-balls --no-text-projection --seed 0 --device cuda
+```
+
+Queue all four environments on one computer (from the repository root):
+
+```bash
+tmux new-session -d -s babyai-no-projection-seed0 'for spec in negation:two-balls negation:mixed disjunction:three-balls disjunction:five-objects; do uv run python -m minigrid.custom_scripts.run_reward_sweep --reward-mode projection-study --task-family "${spec%%:*}" --scene-setup "${spec#*:}" --no-text-projection --seed 0 --device cuda || exit; done'
+```
+
+Change both the session suffix and `--seed` to 1 or 2 on the other computers.
+Add `--dry-run` to the sweep command to inspect commands without starting jobs.
+Rerunning resumes existing checkpoints and does not update completed runs.
+
+Default output directories (or under `$RL_STORAGE`):
+
+```text
+runs/projection_study_negation_two_balls_no_projection/
+runs/projection_study_negation_mixed_no_projection/
+runs/projection_study_disjunction_three_balls_no_projection/
+runs/projection_study_disjunction_five_objects_no_projection/
+```
+
+Each model name also ends with `_no_projection`, for example
+`frozen-flan_wrong2_cost1_seed0_first30_later10_three_balls_disjunction_no_projection`.
+Checkpoints, `config.json`, and evaluation CSVs record `no_text_projection`.
+
+Evaluate a completed setup using the shared evaluator:
+
+```bash
+for subset in seen unseen; do
+  uv run python -m minigrid.custom_scripts.evaluate --runs-dir runs/projection_study_negation_two_balls_no_projection --instruction-set "$subset" --output-dir "results/evaluation_projection_negation_two_balls_${subset}" --device cuda || break
+done
+```
+
+Replace the task/scene in both paths for the other setups. For disjunction, the
+additional diagnostic uses `--instruction-set unseen --paired-scenes` with a
+separate output directory ending in `_paired`. Original and common returns keep
+their existing definitions. Evaluation does not require `--no-text-projection`.
+
+Omit `--no-text-projection` from the same training preset to train matched
+**projected FLAN controls** in separate directories without that suffix. Reuse
+existing controls only when environment, rewards, budget, and training seed match.
+In particular, +30 first/+10 later was not part of the original disjunction sweep,
+and some negation comparisons do not yet have all three seeds. This preset does
+not automatically launch those additional control runs.
 
 ## Reward sweep: both agents, eight configurations each
 
