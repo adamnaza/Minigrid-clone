@@ -1165,6 +1165,46 @@ Outputs use the same `results/evaluation_collected/seen/` layout described above
 Rerunning either half skips matching completed results. When computers share a
 filesystem, give them disjoint `--roots` if their saved checkpoints overlap.
 
+#### Remaining five-object negation seen evaluations
+
+The `remaining-mixed-negation` plan covers the 106 remaining seen evaluations
+in the primary run collection. It excludes memory and no-projection experiments,
+the simple environments, disjunction, and the four models already confirmed to
+have complete seen evaluations in the coverage audit.
+
+| Group | Run selection | Models |
+|---|---|---:|
+| Original rewards | Seed 0; omit both −2/cost 1 models already evaluated | 14 |
+| First-pickup rewards | Main sweep seed 2, omitting both −2/cost 1 models already evaluated; plus zero-cost −2 runs at seeds 0/1/2 | 20 |
+| Large correct rewards | All configurations, seeds 0/1/2 | 36 |
+| Stop on wrong | All configurations, seeds 0/1/2 | 36 |
+
+This plan complements the two delegated 32-run selections above. Checkpoints
+must come from the intended primary run collection; if copies or other sources
+have matching configurations and seeds, restrict `--roots` to that collection.
+
+First check checkpoint availability without launching evaluations:
+
+```bash
+uv run python -m minigrid.custom_scripts.evaluate_available_runs --plan remaining-mixed-negation --dry-run
+```
+
+Then divide the plan across eight computers sharing the same run folders. On
+each computer, set `queue` to a **different number from 1 through 8**:
+
+```bash
+queue=1
+tmux new-session -d -s "mixed-seen-$queue" "uv run python -m minigrid.custom_scripts.evaluate_available_runs --plan remaining-mixed-negation --shards 8 --shard $queue --device cuda"
+```
+
+Queues 1–5 contain 14 models each (seven per agent); queues 6–8 contain 12 each
+(six per agent). Their assignments are fixed, independent of which checkpoints
+or evaluations currently exist, so restarting a queue cannot move work between
+computers. Keep the same `--shards 8` setting when resuming. Each model has 540
+seen episodes. Outputs use `results/evaluation_collected/seen/` with the source
+directory layout preserved. Already-complete matching evaluations are skipped;
+missing or unfinished checkpoints are reported while available models proceed.
+
 Combine the overall summaries into one CSV (one row per run, with all metrics
 and a `run` column identifying the source directory):
 

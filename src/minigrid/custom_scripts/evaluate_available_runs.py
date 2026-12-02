@@ -89,6 +89,53 @@ def profile_seed(profile, group, agent, wrong, cost):
     return 0
 
 
+def mixed_negation_key(config):
+    if (config.get("task_family", "negation") != "negation"
+            or config.get("scene_setup", "mixed") != "mixed"
+            or config.get("recurrence", 1) != 1 or config.get("no_text_projection", False)):
+        return None
+    correct = config.get("correct_reward")
+    first = config.get("first_pickup_reward_only", False)
+    later = config.get("later_correct_reward")
+    later = 0 if first else correct if later is None else later
+    return (config.get("agent", "gru"), config.get("seed"), correct, later,
+            config.get("wrong_reward"), config.get("step_cost"), first,
+            config.get("terminate_on_wrong_pickup", False))
+
+
+def remaining_mixed_negation(shard=1, shards=1):
+    """106 seen evaluations after excluding the delegated runs and four completed runs."""
+    targets = {}
+    for agent in ("gru", "frozen-flan"):
+        per_agent = {}
+
+        def add(group, seed, correct, later, wrong, cost, first=False, stop=False):
+            key = (agent, seed, correct, later, wrong, cost, first, stop)
+            per_agent[key] = (f"{group}: {agent}, seed={seed}, correct={correct}, "
+                              f"later={later}, wrong={wrong}, cost={cost}")
+
+        for wrong in (-2, -10):
+            for cost in (0, 0.01, 0.1, 1):
+                if (wrong, cost) != (-2, 1):  # These two seed-0 models already have seen results.
+                    add("original", 0, 10, 10, wrong, cost)
+        for wrong in (-2, -6, -10, -14):
+            for cost in (0.1, 1):
+                if (wrong, cost) != (-2, 1):  # These two seed-2 models already have seen results.
+                    add("first-pickup", 2, 10, 0, wrong, cost, first=True)
+        for seed in (0, 1, 2):
+            add("first-pickup-zero-cost", seed, 10, 0, -2, 0, first=True)
+            for wrong in (-2, -5):
+                for later in (0, 10, 30):
+                    add("large-correct", seed, 30, later, wrong, 1, first=later == 0)
+            for wrong in (-2, -10):
+                for cost in (0, 0.1, 1):
+                    add("stop-on-wrong", seed, 10, 10, wrong, cost, stop=True)
+        # Assign each agent independently so every computer gets both GRU and FLAN.
+        targets.update((key, label) for index, (key, label) in enumerate(per_agent.items())
+                       if index % shards == shard - 1)
+    return targets
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instruction-set", choices=("seen", "unseen", "both"), default="seen")
@@ -104,12 +151,24 @@ def main(argv=None):
     selection.add_argument("--seed", type=int, help="Actual training seed saved in the checkpoint")
     selection.add_argument("--profile", choices=("mixed-seeds", "seed-1"),
                            help="Select the documented mixed-seed or uniform seed-1 configuration")
+    parser.add_argument("--plan", choices=("remaining-mixed-negation",),
+                        help="The 106 remaining five-object negation seen evaluations")
+    parser.add_argument("--shards", type=int, default=1, help="Number of separate evaluation queues")
+    parser.add_argument("--shard", type=int, default=1, help="Queue number, starting at 1")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.reward_group and args.seed is None and args.profile is None:
         parser.error("--reward-group requires --profile or --seed to select the intended training runs")
     if args.profile and not args.reward_group:
         parser.error("--profile requires --reward-group")
+    if not 1 <= args.shard <= args.shards:
+        parser.error("Require 1 <= --shard <= --shards")
+    if args.shards != 1 and not args.plan:
+        parser.error("--shards requires --plan")
+    if args.plan and (args.reward_group or args.profile or args.seed is not None
+                      or args.instruction_set != "seen" or args.include_memory):
+        parser.error("The remaining-mixed-negation plan uses seen instructions and its fixed run selection")
+    targets = remaining_mixed_negation(args.shard, args.shards) if args.plan else {}
     checkpoints = sorted({p.resolve() for root in args.roots for p in root.rglob("status.pt")})
     if not checkpoints:
         parser.error("No status.pt files found; use --roots to specify the training folders")
@@ -130,7 +189,10 @@ def main(argv=None):
         target_seed = (profile_seed(args.profile, args.reward_group, config.get("agent", "gru"),
                                    config.get("wrong_reward"), config.get("step_cost"))
                        if args.profile else args.seed)
-        key = reward_group_key(config, args.reward_group, target_seed) if args.reward_group else None
+        key = (mixed_negation_key(config) if args.plan else
+               reward_group_key(config, args.reward_group, target_seed) if args.reward_group else None)
+        if args.plan and key not in targets:
+            continue
         if args.reward_group and key is None:
             continue
         if args.seed is not None and config.get("seed") != args.seed:
@@ -139,12 +201,19 @@ def main(argv=None):
             print(f"SKIP {checkpoint.parent}: {steps:,} steps, recurrence={config.get('recurrence', 1)}", flush=True)
             skipped += 1
             continue
-        if args.reward_group:
+        if args.reward_group or args.plan:
             if key in matched:
-                parser.error(f"Multiple completed checkpoints match {key}, seed {target_seed}: "
+                parser.error(f"Multiple completed checkpoints match {key}: "
                              f"{matched[key]} and {checkpoint}. Restrict --roots to one training source.")
             matched[key] = checkpoint
         selected.append((checkpoint, config, steps))
+    if args.plan:
+        print(f"Plan {args.plan}, queue {args.shard}/{args.shards}: "
+              f"{len(selected)}/{len(targets)} completed checkpoints found", flush=True)
+        for key, label in targets.items():
+            if key not in matched:
+                print(f"MISSING/UNFINISHED {label}", flush=True)
+                failed += 1
     if args.reward_group:
         selection_label = args.profile or f"seed {args.seed}"
         print(f"Selected {len(selected)}/16 completed {args.reward_group} models for {selection_label}", flush=True)
