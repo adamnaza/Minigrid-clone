@@ -1078,6 +1078,93 @@ lists. Use separate output directories for earlier checkpoints or different test
 settings. The training checkpoints are read only. Summary files appear only after
 that checkpoint's evaluation finishes successfully.
 
+### Evaluate checkpoints across current and legacy training folders
+
+For runs spread across multiple folders, use:
+
+```bash
+uv run python -m minigrid.custom_scripts.evaluate_available_runs --dry-run
+uv run python -m minigrid.custom_scripts.evaluate_available_runs --device cuda
+```
+
+The default is **seen** instructions, including positive instructions. The script
+recursively finds `status.pt` under root `runs/`, all of `src/`, and `RL_STORAGE`
+when configured. It uses each checkpoint's saved agent, environment, projection,
+and reward settings. Checkpoints below 3 million steps and memory-enabled agents
+are skipped; add `--include-memory` to include the latter. No training is launched.
+
+Existing evaluations are checked in root `results/`, throughout `src/` (including
+`src/minigrid/results/` and `src/minigrid/custom_scripts/results/`), and the output
+directory. A result is skipped only when it has a completed summary, the full
+expected instruction/scene coverage, and the same recorded checkpoint path and
+training-step count. Moved checkpoints whose recorded paths differ are evaluated
+again. Interrupted or outdated evaluations restart that evaluation from the first
+episode. A failed model is reported and the queue continues with the next model.
+
+New results preserve the checkpoint's source directory to avoid overwriting runs
+that share names. For example:
+
+```text
+results/evaluation_collected/seen/runs/reward_sweep/<run>/episodes.csv
+results/evaluation_collected/seen/runs/reward_sweep/<run>/summary.csv
+results/evaluation_collected/seen/src/minigrid/custom_scripts/runs/<sweep>/<run>/...
+```
+
+Run from the repository root in a persistent SSH session:
+
+```bash
+tmux new-session -d -s evaluate-seen 'uv run python -m minigrid.custom_scripts.evaluate_available_runs --device cuda'
+```
+
+Use `--roots runs/my_sweep src/minigrid/custom_scripts/runs/another_sweep` to
+restrict the queue or include a folder outside the default locations. Do not run
+overlapping queues on computers sharing storage. Use disjoint `--roots` when
+splitting work between computers. `--instruction-set unseen` or
+`--instruction-set both` selects other evaluation sets; the output separates seen
+and unseen folders. Evaluations use scene seeds 0–19 and sampled policy actions,
+as in the existing evaluator; paired-scene diagnostics are not included.
+
+#### Split 32 selected runs between two computers
+
+The two launch scripts run **seen** evaluations. Each selects 16 models (eight
+GRU and eight frozen FLAN) by the settings saved in `status.pt`. Both search
+root `runs/` and all of `src/`; their configuration groups do not overlap.
+
+| Computer / script | Selected configurations | `mixed-seeds` profile | `seed-1` profile |
+|---|---|---|---|
+| 1: `evaluate_original_half.sh` | +10 correct, −2/−10 wrong, costs 0/0.01/0.1/1; continue | Seed 2 for GRU −2/cost 0, GRU −2/cost 1, FLAN −2/cost 1; seed 0 for the other 13 | Seed 1 for all 16 |
+| 2: `evaluate_first_pickup_half.sh` | +10 first-correct only, −2/−6/−10/−14 wrong, costs 0.1/1; continue | Seed 0 for all 16 | Seed 1 for all 16 |
+
+These profiles select one training run per configuration, not every seed present
+in the training folders. The zero-cost first-pickup
+experiments, memory experiments, and no-projection experiments are excluded.
+
+For the `mixed-seeds` profile, run on computer 1 and computer 2 respectively
+(from the repository root):
+
+```bash
+tmux new-session -d -s mixed-seen-original 'bash src/minigrid/custom_scripts/evaluate_original_half.sh --profile mixed-seeds'
+tmux new-session -d -s mixed-seen-first 'bash src/minigrid/custom_scripts/evaluate_first_pickup_half.sh --profile mixed-seeds'
+```
+
+For the uniform `seed-1` profile, run on computer 1 and computer 2 respectively:
+
+```bash
+tmux new-session -d -s seed1-seen-original 'bash src/minigrid/custom_scripts/evaluate_original_half.sh --profile seed-1'
+tmux new-session -d -s seed1-seen-first 'bash src/minigrid/custom_scripts/evaluate_first_pickup_half.sh --profile seed-1'
+```
+
+To preview either queue, run its `bash ... --profile ...` command directly with
+`--dry-run` appended. Each should report `Selected 16/16`. Missing or unfinished
+checkpoints are listed; other available seeds are not silently substituted.
+If more than one checkpoint matches a selected configuration and seed, narrow
+`--roots` to the intended training folder(s). Use `--seed N` instead of `--profile`
+only when deliberately selecting a uniform seed for all 16 configurations.
+
+Outputs use the same `results/evaluation_collected/seen/` layout described above.
+Rerunning either half skips matching completed results. When computers share a
+filesystem, give them disjoint `--roots` if their saved checkpoints overlap.
+
 Combine the overall summaries into one CSV (one row per run, with all metrics
 and a `run` column identifying the source directory):
 
