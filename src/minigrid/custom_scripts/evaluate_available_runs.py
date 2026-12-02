@@ -25,7 +25,10 @@ def episode_keys(config, subset):
         for seed in range(20):
             actual = (disjunction.DisjunctionTask(task.colors[::-1], task.object_type)
                       if is_or and task.kind != "positive" and seed % 2 else task)
-            conditions = disjunction.CONDITIONS if is_or and task.kind != "positive" else ("",)
+            # Disjunction environments label positive scenes explicitly in the CSV.
+            conditions = ("",)
+            if is_or:
+                conditions = ("positive",) if task.kind == "positive" else disjunction.CONDITIONS
             keys.update((actual.id, seed, condition) for condition in conditions)
     return keys
 
