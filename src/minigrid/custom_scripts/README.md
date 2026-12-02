@@ -281,6 +281,46 @@ Offline model tests use a tiny local T5 and require no model download:
 uv run --extra testing pytest tests/test_frozen_llm.py tests/test_projection_study.py -q
 ```
 
+## Complete the matched baseline controls on 12 computers
+
+`run_matched_training` trains only the 48 additional controls needed to complete
+the eight-setting comparison. These use GRU and frozen FLAN **with projection**,
+three training seeds (0, 1, 2), PPO, no memory, and 3 million steps per model.
+Every wrong pickup gives −2 and allows the episode to continue. Correct pickups
+end the episode; action costs are subtracted on every step.
+
+| Environment | Missing reward settings | Runs |
+|---|---|---:|
+| Two-ball negation | +10 any correct, +10 first-correct only, +30 first/+10 later; all at cost 0.1 | 18 |
+| Five-object negation | +30 first/+10 later at cost 0.1 | 6 |
+| Three-ball disjunction | +30 first/+10 later at costs 0.1 and 1 | 12 |
+| Five-object disjunction | +30 first/+10 later at costs 0.1 and 1 | 12 |
+
+The fixed plan has **12 disjoint queues**, each containing **two GRU and two
+projected-FLAN runs**. Assign a different queue number to each computer sharing
+the run storage. Preview a queue before launching it:
+
+```bash
+uv run python -m minigrid.custom_scripts.run_matched_training --queue 1 --dry-run
+```
+
+Run this on computer 1; use queue numbers 2–12 on the other computers and change
+the session name to match:
+
+```bash
+tmux new-session -d -s matched-train-1 'uv run python -m minigrid.custom_scripts.run_matched_training --queue 1 --device cuda'
+tmux attach -t matched-train-1
+```
+
+Outputs default to `runs/matched_comparison/<model_name>/` (or
+`$RL_STORAGE/matched_comparison/<model_name>/` when set). Each model saves the
+usual `status.pt`, milestone checkpoints, `config.json`, logs, and TensorBoard
+events. Use `--output-dir PATH` for a different shared location. Completed
+checkpoints are skipped; partial checkpoints resume through the existing
+trainer. A training failure stops its queue, which can be restarted with the
+same command after resolving the problem. Do not launch duplicate instances of
+the same queue. This plan launches training only; evaluation is separate.
+
 ## Projection comparison: negation and disjunction
 
 The `projection-study` preset tests four pickup behaviors at **both 0.1 and 1
