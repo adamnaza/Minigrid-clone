@@ -281,6 +281,58 @@ Offline model tests use a tiny local T5 and require no model download:
 uv run --extra testing pytest tests/test_frozen_llm.py tests/test_projection_study.py -q
 ```
 
+## Shared eight-configuration comparison
+
+This is the common reward matrix for comparing **GRU and frozen FLAN with the
+128-dimensional projection** across four environments: two-ball negation,
+five-object negation (`mixed`), three-ball disjunction, and five-object
+disjunction. Earlier sweeps provide most settings; the 48 additional runs in
+`run_matched_training` fill the remaining settings. This records the intended
+comparison, not confirmation that every training run and evaluation is finished.
+
+| ID | Pickup behavior | Correct on first pickup | Correct after a wrong pickup | Wrong pickup | Reward per action |
+|---|---|---:|---:|---:|---:|
+| C1 | Continue after wrong pickup; reward any correct pickup | +10 | +10 | −2 | −0.1 |
+| C2 | Continue after wrong pickup; reward any correct pickup | +10 | +10 | −2 | −1 |
+| C3 | Continue after wrong pickup; first-pickup-only bonus | +10 | 0 | −2 | −0.1 |
+| C4 | Continue after wrong pickup; first-pickup-only bonus | +10 | 0 | −2 | −1 |
+| C5 | Continue after wrong pickup; smaller later correct bonus | +30 | +10 | −2 | −0.1 |
+| C6 | Continue after wrong pickup; smaller later correct bonus | +30 | +10 | −2 | −1 |
+| C7 | End on any actual pickup | +10 | Not applicable | −2 | −0.1 |
+| C8 | End on any actual pickup | +10 | Not applicable | −2 | −1 |
+
+“First pickup” means the first **successful acquisition of an object**, not the
+first attempted pickup action. In C3–C6, picking up a wrong object removes the
+first-pickup bonus eligibility for the rest of that episode. Every correct
+pickup ends the episode, including a correct pickup receiving zero bonus in
+C3/C4. C7/C8 also end immediately on a wrong pickup. Otherwise, episodes can
+continue until the 500-step limit.
+
+The per-action penalty applies to **every action, including the terminal pickup**.
+For example, C2 gives +9 on a correct pickup and −3 on a wrong pickup. CLI
+`--step-cost` is a positive amount that is subtracted: use `0.1` or `1`, not
+negative values.
+
+For all eight settings, use `--wrong-reward -2`. The behavior flags are:
+
+| Settings | Training flags (in addition to `--step-cost`) |
+|---|---|
+| C1/C2 | `--correct-reward 10` (default continuation and later bonus) |
+| C3/C4 | `--correct-reward 10 --first-pickup-reward-only` |
+| C5/C6 | `--correct-reward 30 --later-correct-reward 10` |
+| C7/C8 | `--correct-reward 10 --terminate-on-wrong-pickup` |
+
+The comparison uses three training runs per agent/setting, a 3-million-step
+budget, PPO, partial observations, and no temporal memory (`--recurrence 1`).
+The target matrix is **48 runs per environment** (8 settings × 2 agents × 3 runs),
+or **192 runs across the four environments**, combining existing and new runs.
+Other historical reward settings remain exploratory comparisons outside this matrix.
+
+The frozen-FLAN **no-projection** experiment uses the same eight settings only
+in two-ball negation and three-ball disjunction. It adds 24 runs per simple
+environment (8 settings × 3 seeds); no-projection runs in the complex
+environments are outside the current scope.
+
 ## Complete the matched baseline controls on 12 computers
 
 `run_matched_training` trains only the 48 additional controls needed to complete
@@ -320,6 +372,32 @@ checkpoints are skipped; partial checkpoints resume through the existing
 trainer. A training failure stops its queue, which can be restarted with the
 same command after resolving the problem. Do not launch duplicate instances of
 the same queue. This plan launches training only; evaluation is separate.
+
+Once all 48 models are complete, evaluate seen and unseen instructions with
+`evaluate_available_runs`. For computer 1 of 12:
+
+```bash
+tmux new-session -d -s matched-eval-1 'uv run python -m minigrid.custom_scripts.evaluate_available_runs --roots runs/matched_comparison --instruction-set both --output-dir results/evaluation_matched --shards 12 --shard 1 --device cuda'
+```
+
+On the other computers, change both the session suffix and `--shard` to 2–12.
+For six computers, use `--shards 6` consistently and shard numbers 1–6.
+The evaluator distributes models using episode counts separately for each agent
+type; evaluation queues are independent of training queue numbers. Assignment
+does not change as evaluations finish. Keep the checkpoint collection and shard
+count fixed while queues are running, and do not launch the same shard twice.
+Completed evaluations are skipped when restarting a queue.
+
+Outputs are under
+`results/evaluation_matched/{seen,unseen}/runs/matched_comparison/<model_name>/`.
+Check all 96 evaluation sets without launching evaluation:
+
+```bash
+uv run python -m minigrid.custom_scripts.evaluate_available_runs --roots runs/matched_comparison --instruction-set both --output-dir results/evaluation_matched --dry-run
+```
+
+Completion is reported as `Already complete: 96; queued: 0`, with zero skipped
+checkpoints and errors. These commands do not include paired-scene diagnostics.
 
 ## Projection comparison: negation and disjunction
 

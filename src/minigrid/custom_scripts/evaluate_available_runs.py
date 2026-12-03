@@ -139,6 +139,25 @@ def remaining_mixed_negation(shard=1, shards=1):
     return targets
 
 
+def split_evaluations(selected, subsets, shards):
+    """Balance episode counts within each agent type, before skipping finished results."""
+    parts = [[] for _ in range(shards)]
+    agents = defaultdict(list)
+    for item in selected:
+        agents[item[1].get("agent", "gru")].append(item)
+    for agent in sorted(agents):
+        loads = [0] * shards
+        counts = [0] * shards
+        weighted = [(sum(len(episode_keys(item[1], subset)) for subset in subsets), item)
+                    for item in agents[agent]]
+        for weight, item in sorted(weighted, key=lambda pair: (-pair[0], str(pair[1][0]))):
+            index = min(range(shards), key=lambda n: (loads[n], counts[n], n))
+            parts[index].append(item)
+            loads[index] += weight
+            counts[index] += 1
+    return parts
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instruction-set", choices=("seen", "unseen", "both"), default="seen")
@@ -166,8 +185,6 @@ def main(argv=None):
         parser.error("--profile requires --reward-group")
     if not 1 <= args.shard <= args.shards:
         parser.error("Require 1 <= --shard <= --shards")
-    if args.shards != 1 and not args.plan:
-        parser.error("--shards requires --plan")
     if args.plan and (args.reward_group or args.profile or args.seed is not None
                       or args.instruction_set != "seen" or args.include_memory):
         parser.error("The remaining-mixed-negation plan uses seen instructions and its fixed run selection")
@@ -228,6 +245,13 @@ def main(argv=None):
                         seed = profile_seed(args.profile, args.reward_group, agent, wrong, cost) if args.profile else args.seed
                         print(f"MISSING/UNFINISHED {agent}, wrong={wrong}, cost={cost}, seed={seed}", flush=True)
                         failed += 1
+    if not args.plan and args.shards > 1:
+        total = len(selected)
+        selected = split_evaluations(selected, subsets, args.shards)[args.shard - 1]
+        episodes = sum(len(episode_keys(config, subset))
+                       for _, config, _ in selected for subset in subsets)
+        print(f"Queue {args.shard}/{args.shards}: {len(selected)}/{total} completed checkpoints, "
+              f"{episodes} episodes before skipping existing results", flush=True)
     for checkpoint, config, steps in selected:
         for subset in subsets:
             expected = episode_keys(config, subset)
