@@ -250,14 +250,11 @@ uv run --extra testing --extra llm python -m pytest \
 ```
 
 These tests cover scene construction, instruction splits, configurable rewards,
-termination, short training/resume runs, and seen/unseen evaluation. Frozen-encoder
-tests create tiny local models and need no pretrained-model download. Without the
-`llm` extra, those tests are skipped. The original upstream tests remain in `tests/`.
+termination, short training/resume runs, frozen encoders, and seen/unseen evaluation.
 
 The [custom module guide](src/minigrid/custom_scripts/README.md) maps the implementation
 files. Local runs and results are ignored by Git; checkpoints and paper outputs
-are not bundled with the source. Experiment-specific sweep and batch launchers
-have been removed; use the shared trainer and evaluator above.
+are not bundled with the source.
 
 ## Attribution
 
