@@ -1,5 +1,3 @@
-"""Evaluate a checkpoint on seen or held-out instructions and save CSV metrics."""
-
 import argparse
 import csv
 import torch
@@ -198,7 +196,7 @@ def evaluate(checkpoint, output_dir, tasks, seeds, device, *, task_ids=None, pai
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Evaluate a checkpoint on seen or held-out instructions and save CSV metrics.")
     parser.add_argument("--checkpoint", type=Path, required=True, help="Path to status.pt or a milestone checkpoint")
     parser.add_argument("--output-dir", type=Path, help="Directory for episodes.csv and summary.csv")
     parser.add_argument("--instruction-set", choices=tuple(dict.fromkeys((*INSTRUCTION_SETS, *disjunction.INSTRUCTION_SETS))), default="unseen")

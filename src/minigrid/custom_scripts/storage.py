@@ -1,5 +1,3 @@
-"""Shared output location for custom training and evaluation scripts."""
-
 import os
 from pathlib import Path
 

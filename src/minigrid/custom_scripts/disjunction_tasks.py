@@ -1,5 +1,3 @@
-"""Shared-type disjunctions with the same held-out color pairs for every type."""
-
 from dataclasses import dataclass
 from itertools import combinations
 

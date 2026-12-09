@@ -1,5 +1,3 @@
-"""Disjunction scenes sharing the negation environment's rewards and verifier."""
-
 from .disjunction_tasks import (
     CONDITIONS, HELD_OUT_PAIRS, ALL_TASK_BY_ID, SCENE_SETUPS, get_training_tasks,
 )
