@@ -54,8 +54,8 @@ class PickupNegation(PickupDist):
                  first_pickup_reward_only=False, later_correct_reward=None,
                  terminate_on_wrong_pickup=False, scene_setup="mixed"):
         self.scene_setup = scene_setup
-        self.object_count = SCENE_OBJECT_COUNTS[scene_setup]
         self.training_tasks = get_training_tasks(scene_setup)
+        self.object_count = SCENE_OBJECT_COUNTS[scene_setup]
         #reward config
         self.correct_reward = correct_reward
         self.wrong_reward = wrong_reward
@@ -87,7 +87,7 @@ class PickupNegation(PickupDist):
         # Evaluation can select a task; ordinary resets still sample training tasks.
         task_id = (options or {}).get("task")
         self._selected_task = self.task_by_id[task_id] if task_id is not None else None
-        if self.scene_setup in ("two-balls", "three-balls", "five-balls") and self._selected_task is not None and self._selected_task.object_type != "ball":
+        if self.scene_setup in ("two-balls", "three-balls") and self._selected_task is not None and self._selected_task.object_type != "ball":
             raise ValueError("Ball-only scenes require a ball instruction")
         return super().reset(seed=seed, options=options)
 

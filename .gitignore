@@ -52,7 +52,3 @@ htmlcov/
 /COURSE_PROJECT.md
 /PROJECT_DECISIONS.md
 /src/minigrid/custom_scripts/train_memory_roar.sbatch
-/tests/test_evaluate.py
-/tests/test_frozen_llm.py
-/tests/test_reward_sweep.py
-/tests/

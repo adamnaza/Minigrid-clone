@@ -25,11 +25,11 @@ from rl_starter_files.model import ACModel
 
 # Parse arguments
 
-parser = argparse.ArgumentParser()
+parser = argparse.ArgumentParser(description="Train a GRU or frozen FLAN agent on negation or disjunction pickup tasks.")
 
 # General parameters
-parser.add_argument("--algo", default="ppo",
-                    help="algorithm (custom pilot uses ppo)")
+parser.add_argument("--algo", choices=("ppo", "a2c"), default="ppo",
+                    help="learning algorithm (default: ppo)")
 parser.add_argument("--env", default=None,
                     help="registered custom training environment")
 parser.add_argument("--task-family", choices=("negation", "disjunction"), default="negation")
@@ -40,7 +40,7 @@ parser.add_argument("--seed", type=int, default=1,
 parser.add_argument("--log-interval", type=int, default=1,
                     help="number of updates between two logs (default: 1)")
 parser.add_argument("--save-interval", type=int, default=10,
-                    help="number of updates between two saves (default: 10, 0 means no saving)")
+                    help="number of updates between two saves (default: 10, 0 disables periodic saves)")
 parser.add_argument("--procs", type=int, default=16,
                     help="number of processes (default: 16)")
 parser.add_argument("--frames", type=int, default=3_000_000,
@@ -155,6 +155,13 @@ if __name__ == "__main__":
         parser.error("Checkpoint reward mode differs; use a new --model name or match --first-pickup-reward-only")
     if "model_state" in status:
         saved = status.get("training_config", {})
+        for name, default in {"agent": "gru", "recurrence": 1, "algo": "ppo"}.items():
+            if saved.get(name, default) != getattr(args, name):
+                parser.error(f"Checkpoint {name} differs; use a new --model name")
+        if args.agent == "frozen-flan":
+            for name, default in {"llm_model": "google/flan-t5-base", "llm_revision": "main"}.items():
+                if saved.get(name, default) != getattr(args, name):
+                    parser.error(f"Checkpoint {name} differs; use a new --model name")
         if saved.get("no_text_projection", False) != args.no_text_projection:
             parser.error("Checkpoint text projection differs; use a new --model name")
         if saved.get("task_family", "negation") != args.task_family:

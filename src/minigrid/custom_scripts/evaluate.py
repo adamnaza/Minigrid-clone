@@ -1,3 +1,5 @@
+"""Evaluate a checkpoint on seen or held-out instructions and save CSV metrics."""
+
 import argparse
 import csv
 import torch
@@ -7,7 +9,7 @@ from statistics import mean, pstdev
 from minigrid.custom_scripts.pickup_negation import PickupNegation
 from minigrid.custom_scripts.pickup_tasks import TASKS, REWARD_DEFAULTS
 from minigrid.custom_scripts import disjunction_tasks as disjunction
-from minigrid.custom_scripts import get_storage_dir, PROJECT_ROOT
+from minigrid.custom_scripts import PROJECT_ROOT
 from rl_starter_files import utils
 from rl_starter_files.model import ACModel
 
@@ -147,10 +149,12 @@ def evaluate(checkpoint, output_dir, tasks, seeds, device, *, task_ids=None, pai
             tasks = [t for t in tasks if t.id in task_ids]
         if paired and (family != "disjunction" or any(t.category != "held_out_disjunction" for t in tasks)):
             raise ValueError("--paired-scenes requires held-out disjunction tasks")
-        if env.scene_setup in ("two-balls", "three-balls", "five-balls"):
+        if env.scene_setup in ("two-balls", "three-balls"):
             tasks = [t for t in tasks if t.object_type == "ball"]
             if not tasks:
                 raise ValueError("No ball instructions selected for this ball-only checkpoint")
+        if not tasks or not seeds:
+            raise ValueError("Evaluation requires at least one instruction and scene seed")
         if output_dir is None:
             if family == "disjunction":
                 label = "paired" if paired else instruction_set or "unseen"
@@ -195,28 +199,25 @@ def evaluate(checkpoint, output_dir, tasks, seeds, device, *, task_ids=None, pai
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    storage = get_storage_dir()
-    parser.add_argument("--runs-dir", type=Path, default=storage / "reward_sweep")
-    parser.add_argument("--checkpoint", type=Path, help="Evaluate one checkpoint instead of the sweep")
-    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--checkpoint", type=Path, required=True, help="Path to status.pt or a milestone checkpoint")
+    parser.add_argument("--output-dir", type=Path, help="Directory for episodes.csv and summary.csv")
     parser.add_argument("--instruction-set", choices=tuple(dict.fromkeys((*INSTRUCTION_SETS, *disjunction.INSTRUCTION_SETS))), default="unseen")
     parser.add_argument("--tasks", nargs="+", choices=sorted({t.id for t in (*EVALUATION_TASKS, *disjunction.ALL_EVALUATION_TASKS)}),
                         help="Optional subset of the selected instruction set")
     parser.add_argument("--paired-scenes", action="store_true",
                         help="Disjunction diagnostic: identical scenes across held-out pairs and both word orders")
     parser.add_argument("--scene-seeds", nargs="+", type=int, choices=range(20), default=list(range(20)))
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args(argv)
-    checkpoints = [args.checkpoint] if args.checkpoint else sorted(args.runs_dir.glob("*/status.pt"))
-    if not checkpoints:
-        parser.error(f"No status.pt checkpoints found under {args.runs_dir}")
+    if not args.checkpoint.is_file():
+        parser.error(f"Checkpoint does not exist: {args.checkpoint}")
+    if args.threads < 1:
+        parser.error("--threads must be positive")
     torch.set_num_threads(args.threads)
     device = torch.device(args.device)
-    for checkpoint in checkpoints:
-        output = args.output_dir / checkpoint.parent.name if args.output_dir else None
-        evaluate(checkpoint, output, args.instruction_set, args.scene_seeds, device,
-                 task_ids=args.tasks, paired=args.paired_scenes)
+    evaluate(args.checkpoint, args.output_dir, args.instruction_set, args.scene_seeds, device,
+             task_ids=args.tasks, paired=args.paired_scenes)
 
 
 if __name__ == "__main__":

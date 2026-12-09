@@ -5,7 +5,7 @@ TYPES = ("ball", "key", "box")
 TRAIN_COLORS = ("red", "green", "blue")
 HELD_OUT_COLORS = ("purple", "yellow", "grey")
 COLORS = TRAIN_COLORS + HELD_OUT_COLORS
-SCENE_OBJECT_COUNTS = {"mixed": 5, "two-balls": 2, "five-balls": 5}
+SCENE_OBJECT_COUNTS = {"mixed": 5, "two-balls": 2}
 
 #training environment config
 CONFIG = {"room_size": 7, "objects": 5, "max_steps": 500,
@@ -65,4 +65,6 @@ TRAIN_TASKS = tuple(task for task in TASKS if task.category != "held_out_negativ
 
 
 def get_training_tasks(scene_setup="mixed"):
+    if scene_setup not in SCENE_OBJECT_COUNTS:
+        raise ValueError(f"Negation scene setup must be one of {tuple(SCENE_OBJECT_COUNTS)}")
     return TRAIN_TASKS if scene_setup == "mixed" else tuple(t for t in TRAIN_TASKS if t.object_type == "ball")
